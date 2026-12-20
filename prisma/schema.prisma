@@ -1,0 +1,288 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+enum SubscriptionStatus {
+  TRIAL
+  ACTIVE
+  PAST_DUE
+  SUSPENDED
+}
+
+enum UserRole {
+  SUPER_ADMIN
+  OWNER
+  ATTENDANT
+}
+
+enum VehicleType {
+  CAR
+  MOTO
+  BIKE
+  HEAVY
+}
+
+enum BillingMode {
+  MINUTE
+  FRACTION
+  HOUR
+  FLAT
+}
+
+enum SessionStatus {
+  ACTIVE
+  COMPLETED
+  VOIDED
+}
+
+enum ShiftStatus {
+  OPEN
+  CLOSED
+}
+
+enum PaymentMethod {
+  CASH
+  NEQUI
+  DAVIPLATA
+  TRANSFER
+  CARD
+}
+
+enum MonthlyPlanType {
+  MONTHLY
+  BIWEEKLY
+}
+
+enum MonthlyStatus {
+  ACTIVE
+  EXPIRED
+  CANCELLED
+}
+
+enum AuditAction {
+  VOID_SESSION
+  DISCOUNT_APPLIED
+  TARIFF_CHANGED
+  SUBSCRIPTION_EDITED
+  SHIFT_CLOSED_WITH_DIFF
+  TENANT_STATUS_CHANGED
+}
+
+model Parking {
+  id                 String             @id @default(cuid())
+  name               String
+  address            String?
+  city               String?
+  phone              String?
+  timezone           String             @default("America/Bogota")
+  capacityCars       Int                @default(15) @map("capacity_cars")
+  capacityMotos      Int                @default(25) @map("capacity_motos")
+  capacityBikes      Int                @default(10) @map("capacity_bikes")
+  ticketFooter       String?            @map("ticket_footer")
+  subscriptionStatus SubscriptionStatus @default(TRIAL) @map("subscription_status")
+  subscriptionEndsAt DateTime?          @map("subscription_ends_at") @db.Timestamptz(6)
+  createdAt          DateTime           @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt          DateTime           @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  users                User[]
+  tariffRules          TariffRule[]
+  monthlySubscriptions MonthlySubscription[]
+  shifts               Shift[]
+  sessions             ParkingSession[]
+  payments             Payment[]
+  cashExpenses         CashExpense[]
+  auditLogs            AuditLog[]
+
+  @@map("parkings")
+}
+
+model User {
+  id           String   @id @default(cuid())
+  parkingId    String?  @map("parking_id")
+  name         String
+  identifier   String   @unique
+  passwordHash String   @map("password_hash")
+  role         UserRole
+  isActive     Boolean  @default(true) @map("is_active")
+  createdAt    DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt    DateTime @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  parking         Parking?         @relation(fields: [parkingId], references: [id], onDelete: Cascade)
+  shifts          Shift[]
+  entrySessions   ParkingSession[] @relation("SessionEntryUser")
+  exitSessions    ParkingSession[] @relation("SessionExitUser")
+  payments        Payment[]
+  cashExpenses    CashExpense[]
+  auditLogs       AuditLog[]
+
+  @@index([parkingId, role])
+  @@map("users")
+}
+
+model TariffRule {
+  id                String      @id @default(cuid())
+  parkingId         String      @map("parking_id")
+  vehicleType       VehicleType @map("vehicle_type")
+  billingMode       BillingMode @map("billing_mode")
+  unitPriceCop      Int         @map("unit_price_cop")
+  fractionMinutes   Int         @default(30) @map("fraction_minutes")
+  firstHourPriceCop Int?        @map("first_hour_price_cop")
+  graceMinutes      Int         @default(5) @map("grace_minutes")
+  dailyCapCop       Int?        @map("daily_cap_cop")
+  nightFlatPriceCop Int?        @map("night_flat_price_cop")
+  nightStartHour    Int?        @map("night_start_hour")
+  nightEndHour      Int?        @map("night_end_hour")
+  roundingStepCop   Int         @default(100) @map("rounding_step_cop")
+  isActive          Boolean     @default(true) @map("is_active")
+  updatedAt         DateTime    @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  parking Parking @relation(fields: [parkingId], references: [id], onDelete: Cascade)
+
+  @@unique([parkingId, vehicleType])
+  @@map("tariff_rules")
+}
+
+model MonthlySubscription {
+  id            String          @id @default(cuid())
+  parkingId     String          @map("parking_id")
+  plate         String
+  vehicleType   VehicleType     @map("vehicle_type")
+  customerName  String          @map("customer_name")
+  customerPhone String?         @map("customer_phone")
+  planType      MonthlyPlanType @default(MONTHLY) @map("plan_type")
+  priceCop      Int             @map("price_cop")
+  startDate     DateTime        @map("start_date") @db.Timestamptz(6)
+  endDate       DateTime        @map("end_date") @db.Timestamptz(6)
+  status        MonthlyStatus   @default(ACTIVE)
+  notes         String?
+  createdAt     DateTime        @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt     DateTime        @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  parking  Parking          @relation(fields: [parkingId], references: [id], onDelete: Cascade)
+  sessions ParkingSession[]
+  payments Payment[]
+
+  @@index([parkingId, plate])
+  @@index([parkingId, status, endDate])
+  @@map("monthly_subscriptions")
+}
+
+model Shift {
+  id              String      @id @default(cuid())
+  parkingId       String      @map("parking_id")
+  userId          String      @map("user_id")
+  openedAt        DateTime    @default(now()) @map("opened_at") @db.Timestamptz(6)
+  closedAt        DateTime?   @map("closed_at") @db.Timestamptz(6)
+  status          ShiftStatus @default(OPEN)
+  openingCashCop  Int         @default(0) @map("opening_cash_cop")
+  expectedCashCop Int?        @map("expected_cash_cop")
+  countedCashCop  Int?        @map("counted_cash_cop")
+  differenceCop   Int?        @map("difference_cop")
+  notes           String?
+
+  parking       Parking          @relation(fields: [parkingId], references: [id], onDelete: Cascade)
+  user          User             @relation(fields: [userId], references: [id], onDelete: Restrict)
+  entrySessions ParkingSession[] @relation("SessionEntryShift")
+  exitSessions  ParkingSession[] @relation("SessionExitShift")
+  payments      Payment[]
+  cashExpenses  CashExpense[]
+
+  @@index([parkingId, status])
+  @@map("shifts")
+}
+
+model ParkingSession {
+  id                   String        @id @default(cuid())
+  parkingId            String        @map("parking_id")
+  ticketNumber         Int           @map("ticket_number")
+  plate                String?
+  vehicleType          VehicleType   @map("vehicle_type")
+  entryAt              DateTime      @default(now()) @map("entry_at") @db.Timestamptz(6)
+  exitAt               DateTime?     @map("exit_at") @db.Timestamptz(6)
+  status               SessionStatus @default(ACTIVE)
+  entryUserId          String        @map("entry_user_id")
+  exitUserId           String?       @map("exit_user_id")
+  entryShiftId         String?       @map("entry_shift_id")
+  exitShiftId          String?       @map("exit_shift_id")
+  subscriptionId       String?       @map("subscription_id")
+  leftKeys             Boolean       @default(false) @map("left_keys")
+  helmetsCount         Int           @default(0) @map("helmets_count")
+  notes                String?
+  calculatedAmountCop  Int?          @map("calculated_amount_cop")
+  discountCop          Int           @default(0) @map("discount_cop")
+  finalAmountCop       Int?          @map("final_amount_cop")
+  voidOrDiscountReason String?       @map("void_or_discount_reason")
+
+  parking      Parking              @relation(fields: [parkingId], references: [id], onDelete: Cascade)
+  entryUser    User                 @relation("SessionEntryUser", fields: [entryUserId], references: [id], onDelete: Restrict)
+  exitUser     User?                @relation("SessionExitUser", fields: [exitUserId], references: [id], onDelete: Restrict)
+  entryShift   Shift?               @relation("SessionEntryShift", fields: [entryShiftId], references: [id], onDelete: SetNull)
+  exitShift    Shift?               @relation("SessionExitShift", fields: [exitShiftId], references: [id], onDelete: SetNull)
+  subscription MonthlySubscription? @relation(fields: [subscriptionId], references: [id], onDelete: SetNull)
+  payments     Payment[]
+
+  @@unique([parkingId, ticketNumber])
+  @@index([parkingId, status])
+  @@index([parkingId, plate])
+  @@map("parking_sessions")
+}
+
+model Payment {
+  id             String        @id @default(cuid())
+  parkingId      String        @map("parking_id")
+  shiftId        String?       @map("shift_id")
+  sessionId      String?       @map("session_id")
+  subscriptionId String?       @map("subscription_id")
+  userId         String        @map("user_id")
+  amountCop      Int           @map("amount_cop")
+  method         PaymentMethod
+  paidAt         DateTime      @default(now()) @map("paid_at") @db.Timestamptz(6)
+
+  parking      Parking              @relation(fields: [parkingId], references: [id], onDelete: Cascade)
+  shift        Shift?               @relation(fields: [shiftId], references: [id], onDelete: SetNull)
+  session      ParkingSession?      @relation(fields: [sessionId], references: [id], onDelete: SetNull)
+  subscription MonthlySubscription? @relation(fields: [subscriptionId], references: [id], onDelete: SetNull)
+  user         User                 @relation(fields: [userId], references: [id], onDelete: Restrict)
+
+  @@index([parkingId, shiftId])
+  @@map("payments")
+}
+
+model CashExpense {
+  id          String   @id @default(cuid())
+  parkingId   String   @map("parking_id")
+  shiftId     String   @map("shift_id")
+  userId      String   @map("user_id")
+  amountCop   Int      @map("amount_cop")
+  description String
+  createdAt   DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+
+  parking Parking @relation(fields: [parkingId], references: [id], onDelete: Cascade)
+  shift   Shift   @relation(fields: [shiftId], references: [id], onDelete: Cascade)
+  user    User    @relation(fields: [userId], references: [id], onDelete: Restrict)
+
+  @@index([parkingId, shiftId])
+  @@map("cash_expenses")
+}
+
+model AuditLog {
+  id         String      @id @default(cuid())
+  parkingId  String?     @map("parking_id")
+  userId     String      @map("user_id")
+  action     AuditAction
+  entityType String      @map("entity_type")
+  entityId   String      @map("entity_id")
+  metadata   Json?
+  createdAt  DateTime    @default(now()) @map("created_at") @db.Timestamptz(6)
+
+  parking Parking? @relation(fields: [parkingId], references: [id], onDelete: Cascade)
+  user    User     @relation(fields: [userId], references: [id], onDelete: Restrict)
+
+  @@index([parkingId, createdAt])
+  @@map("audit_logs")
+}
